@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from trustcomponent import TrustComponent
-from trustcomponent.errors import ConflictError, NotFoundError, OperationRetiredError, RateLimitError, VerificationTokenInvalidError
+from trustcomponent.errors import ConflictError, LockedError, NotFoundError, OperationRetiredError, RateLimitError, VerificationTokenInvalidError
 
 ID = "cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a"
 T = "2020-01-01T13:30:05.941Z"
@@ -66,7 +66,7 @@ def test_sends_key_user_agent_and_metadata_and_decodes_the_widget_token(server):
     client, requests, _ = server
     result = client(ok()).captcha.get_verification_result(token(True))
     assert result.verification_passed is True
-    assert requests[0].path == f"/captcha/v2/verifications/{ID}/results?clientFailover=true"
+    assert requests[0].path == f"/captcha/v3/verifications/{ID}/results?clientFailover=true"
     assert requests[0].headers["Authorization"] == "Bearer ak_test"
     assert requests[0].headers["User-Agent"].startswith("trustcomponent-python/")
     metadata = json.loads(base64.b64decode(requests[0].headers["TrustComponent-Sdk"]))
@@ -98,6 +98,13 @@ def test_problem_details_become_typed_errors_with_the_code_of_the_api(server):
     with pytest.raises(NotFoundError) as e:
         client(problem(404, "validation_result_not_found")).tax_validation.validation_results.get_validation_result(UUID(ID))
     assert e.value.code == "validation_result_not_found" and e.value.status == 404
+
+
+def test_a_project_locked_by_trustcomponent_is_its_own_error(server):
+    client, _, _ = server
+    with pytest.raises(LockedError) as e:
+        client(problem(423, "project_locked")).tax_validation.validation_results.get_validation_result(UUID(ID))
+    assert e.value.code == "project_locked" and not isinstance(e.value, ConflictError)
 
 
 def test_a_client_failover_rejected_by_the_gateway_is_a_conflict(server):

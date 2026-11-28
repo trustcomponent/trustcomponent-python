@@ -7,6 +7,7 @@ from trustcomponent._generated.api.monitoring_heartbeats_api import MonitoringHe
 from trustcomponent._generated.api.tax_validation_validations_api import TaxValidationValidationsApi
 from trustcomponent._generated.api.tax_validation_schedules_api import TaxValidationSchedulesApi
 from trustcomponent._generated.api.tax_validation_validation_results_api import TaxValidationValidationResultsApi
+from trustcomponent._generated.api.platform_projects_api import PlatformProjectsApi
 from trustcomponent._generated.api.platform_events_api import PlatformEventsApi
 
 
@@ -35,8 +36,9 @@ class TaxValidationModule:
 
 class PlatformModule:
     def __init__(self, api_client: ApiClient) -> None:
+        self.projects = PlatformProjectsApi(api_client)
         self.events = PlatformEventsApi(api_client)
 
 
-SDK_VERSION = '0.0.1-beta.2'
-API_VERSION = '0.0.1-beta.2'
+SDK_VERSION = '0.0.1-beta.3'
+API_VERSION = '0.0.1-beta.3'
