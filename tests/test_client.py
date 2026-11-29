@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import UUID
@@ -7,12 +8,13 @@ from uuid import UUID
 import pytest
 
 from trustcomponent import TrustComponent
+from trustcomponent._api.models.tax_validation_validation_create_params import TaxValidationValidationCreateParams
 from trustcomponent.errors import ConflictError, LockedError, NotFoundError, OperationRetiredError, RateLimitError, VerificationTokenInvalidError
 
 ID = "cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a"
 T = "2020-01-01T13:30:05.941Z"
-RESULT = {"captchaId": ID, "verificationId": ID, "verificationPassed": True, "score": 0.3, "decisionType": "STANDARD", "decisionAction": "ALLOW",
-          "gatewayFailoverActive": False, "riskScoringEnabled": True, "minimalDataModeEnabled": False, "origin": "https://example.com",
+RESULT = {"captchaId": ID, "verificationId": ID, "isVerificationPassed": True, "score": 0.3, "decisionType": "STANDARD", "decisionAction": "ALLOW",
+          "isGatewayFailoverActive": False, "isRiskScoringEnabled": True, "isMinimalDataModeEnabled": False, "origin": "https://example.com",
           "ipAddress": "1.2.3.4", "countryCode": "DE", "deviceFamily": "Desktop", "operatingSystem": "Linux", "browser": "Firefox",
           "verificationStartedAt": T, "verificationFinishedAt": T, "resultExpiresAt": T, "resultFirstFetchedAt": T, "resultLastFetchedAt": T}
 
@@ -34,6 +36,7 @@ def server():
             pass
 
         def do_GET(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             requests.append(self)
             status, headers, body = answers[min(len(requests) - 1, len(answers) - 1)]
             data = b"" if body is None else json.dumps(body).encode()
@@ -44,7 +47,7 @@ def server():
             self.end_headers()
             self.wfile.write(data)
 
-        do_POST = do_GET
+        do_POST = do_DELETE = do_GET
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -65,7 +68,7 @@ def token(client_failover):
 def test_sends_key_user_agent_and_metadata_and_decodes_the_widget_token(server):
     client, requests, _ = server
     result = client(ok()).captcha.get_verification_result(token(True))
-    assert result.verification_passed is True
+    assert result.is_verification_passed is True
     assert requests[0].path == f"/captcha/v3/verifications/{ID}/results?clientFailover=true"
     assert requests[0].headers["Authorization"] == "Bearer ak_test"
     assert requests[0].headers["User-Agent"].startswith("trustcomponent-python/")
@@ -84,6 +87,24 @@ def test_retries_503_and_429_with_retry_after_then_succeeds(server):
     client, requests, _ = server
     client((503, {}, None), (429, {"Retry-After": "0"}, None), ok()).captcha.verifications.get_result(UUID(ID))
     assert len(requests) == 3
+
+
+def test_every_write_carries_one_idempotency_key_the_same_on_every_retry_and_a_key_of_the_caller_wins(server):
+    client, requests, _ = server
+    created = (201, {"Content-Type": "application/json"}, {"validationRequestId": ID, "taxIdentifierId": ID, "status": "PENDING",
+                                                          "input": {"countryCode": "DE", "rawValue": "DE123456789", "scheme": "EU_VAT", "normalizedValue": "DE123456789", "customerMetadata": {}}})
+    validations = client((503, {}, None), (502, {}, None), created, created, created, ok()).tax_validation.validations
+    params = TaxValidationValidationCreateParams(country_code="DE", raw_value="DE123456789")
+    validations.create_validation(UUID(ID), params)
+    validations.create_validation(UUID(ID), params)
+    validations.create_validation(UUID(ID), params, _headers={"Idempotency-Key": "order-4711"})
+    client().captcha.verifications.get_result(UUID(ID))
+    keys = [r.headers.get("Idempotency-Key") for r in requests]
+    assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", keys[0])
+    assert keys[:3] == [keys[0]] * 3
+    assert keys[3] != keys[0]
+    assert keys[4] == "order-4711"
+    assert keys[5] is None
 
 
 def test_a_429_without_retry_after_is_final_and_not_retried(server):
@@ -122,3 +143,19 @@ def test_a_deprecated_operation_warns_once_a_retired_one_asks_for_an_update(serv
     assert len(warnings) == 1 and "15 Jul 2027" in warnings[0]
     with pytest.raises(OperationRetiredError):
         tc.platform.events.get_events()
+
+
+def test_proxy_credentials_travel_as_proxy_authorization_header():
+    from trustcomponent._client import _proxy_without_credentials
+
+    url, headers = _proxy_without_credentials("http://user:p%40ss@proxy.example.com:3128")
+    assert url == "http://proxy.example.com:3128"
+    assert headers == {"proxy-authorization": "Basic " + base64.b64encode(b"user:p@ss").decode()}
+    assert _proxy_without_credentials("http://proxy.example.com:3128") == ("http://proxy.example.com:3128", None)
+    assert _proxy_without_credentials(None) == (None, None)
+
+
+def test_integration_that_is_not_name_slash_version_fails_when_the_client_is_built():
+    with pytest.raises(ValueError, match="integration must look like name/version"):
+        TrustComponent("ak_test", integration="My Plugin")
+    TrustComponent("ak_test", integration="trustcomponent-wordpress-plugin/1.2.3")

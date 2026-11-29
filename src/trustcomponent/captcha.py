@@ -6,8 +6,8 @@ import json
 from typing import NamedTuple
 from uuid import UUID
 
-from trustcomponent._generated.models.captcha_verification_result import CaptchaVerificationResult
-from trustcomponent._generated.modules import CaptchaModuleBase
+from trustcomponent._api.models.captcha_verification_result import CaptchaVerificationResult
+from trustcomponent._api.modules import CaptchaModuleBase
 from trustcomponent.errors import VerificationTokenInvalidError
 
 

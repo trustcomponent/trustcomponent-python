@@ -17,7 +17,7 @@ class TrustComponentError(Exception):
 class InvalidRequestError(TrustComponentError): ...
 class AuthenticationError(TrustComponentError): ...
 class PermissionDeniedError(TrustComponentError): ...
-class PlanLimitError(TrustComponentError): ...
+class PaymentRequiredError(TrustComponentError): ...
 class LockedError(TrustComponentError): ...
 class NotFoundError(TrustComponentError): ...
 class ConflictError(TrustComponentError): ...
@@ -38,14 +38,16 @@ class VerificationTokenInvalidError(TrustComponentError):
     """The string is not a token of the TrustCaptcha widget."""
 
 
-_BY_STATUS = {400: InvalidRequestError, 422: InvalidRequestError, 401: AuthenticationError, 402: PlanLimitError, 403: PermissionDeniedError,
+_BY_STATUS = {400: InvalidRequestError, 422: InvalidRequestError, 401: AuthenticationError, 402: PaymentRequiredError, 403: PermissionDeniedError,
               404: NotFoundError, 409: ConflictError, 412: ConflictError, 423: LockedError, 410: GoneError, 429: RateLimitError}
 
+
+_PROXY_AUTHENTICATION_REQUIRED = "The proxy answered 407 Proxy Authentication Required: check the proxy credentials"
 
 def error_of(status: int, problem: Optional[Mapping[str, Any]], retry_after_seconds: Optional[int]) -> TrustComponentError:
     code = problem.get("code") if isinstance(problem, Mapping) and isinstance(problem.get("code"), str) else None
     detail = problem.get("detail") if isinstance(problem, Mapping) and isinstance(problem.get("detail"), str) else None
-    message = f"TrustComponent API answered {status}" + (f" ({code})" if code else "") + (f": {detail}" if detail else "")
+    message = _PROXY_AUTHENTICATION_REQUIRED if status == 407 else f"TrustComponent API answered {status}" + (f" ({code})" if code else "") + (f": {detail}" if detail else "")
     if status == 410 and code == "operation_retired":
         return OperationRetiredError(message + ". Update the TrustComponent SDK.", status, code, detail)
     cls = _BY_STATUS.get(status, ServerError if status >= 500 else TrustComponentError)

@@ -25,13 +25,13 @@ Source = "https://github.com/trustcomponent/trustcomponent-python"
 test = ["pytest>=8"]
 
 [tool.hatch.version]
-path = "src/trustcomponent/_generated/modules.py"
+path = "src/trustcomponent/_api/modules.py"
 pattern = "SDK_VERSION = '(?P<version>[^']+)'"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/trustcomponent"]
 # The generated code is git-ignored here; artifacts keeps it in the wheel and the sdist anyway.
-artifacts = ["src/trustcomponent/_generated/**"]
+artifacts = ["src/trustcomponent/_api/**"]
 
 [tool.hatch.build.targets.sdist]
-artifacts = ["src/trustcomponent/_generated/**"]
+artifacts = ["src/trustcomponent/_api/**"]
