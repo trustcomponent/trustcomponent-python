@@ -12,7 +12,8 @@ from typing import Callable, Optional
 import urllib3
 
 from trustcomponent._api.api_client import ApiClient
-from trustcomponent.errors import ConnectionError, error_of
+from trustcomponent._api.exceptions import ApiException
+from trustcomponent.errors import ConnectionError, TrustComponentError, error_of
 
 _RETRYABLE_STATUS = {502, 503, 504}
 _MAX_RETRY_AFTER_SECONDS = 60
@@ -42,13 +43,16 @@ class SdkApiClient(ApiClient):
         while True:
             try:
                 response = super().call_api(method, url, header_params, body, post_params, _request_timeout or self._timeout)
-            except urllib3.exceptions.HTTPError as e:
+                response.read()
+            except (urllib3.exceptions.HTTPError, ApiException) as e:
+                cause = _transport_failure_of(e)
+                if cause is None:
+                    raise
                 if attempt < self._max_retries:
                     time.sleep(_backoff(attempt))
                     attempt += 1
                     continue
-                raise ConnectionError(f"TrustComponent API not reachable: {e}") from e
-            response.read()
+                raise ConnectionError(f"TrustComponent API not reachable: {cause}") from cause
             self._warn_if_deprecated(method, url, response)
             if 200 <= response.status < 300:
                 return response
@@ -60,6 +64,14 @@ class SdkApiClient(ApiClient):
                 continue
             raise error_of(response.status, _problem_of(response.data), retry_after)
 
+    def response_deserialize(self, response_data, response_types_map=None):
+        try:
+            return super().response_deserialize(response_data, response_types_map)
+        except TrustComponentError:
+            raise
+        except Exception as e:
+            raise ConnectionError(f"TrustComponent API answer could not be read: {e}") from e
+
     def _warn_if_deprecated(self, method: str, url: str, response) -> None:
         if not self._deprecation_warnings or response.getheader("Deprecation") is None:
             return
@@ -70,6 +82,13 @@ class SdkApiClient(ApiClient):
             _warned.add(operation)
         sunset = response.getheader("Sunset")
         self._warn(f"TrustComponent: {operation} is deprecated" + (f" and will be switched off on {sunset}" if sunset else "") + ". Update the TrustComponent SDK.")
+
+
+def _transport_failure_of(error: Exception) -> Optional[urllib3.exceptions.HTTPError]:
+    # the generated rest client turns a TLS failure into an ApiException(status=0) and keeps the urllib3 error only as context
+    if isinstance(error, urllib3.exceptions.HTTPError):
+        return error
+    return error.__context__ if isinstance(error.__context__, urllib3.exceptions.HTTPError) else None
 
 
 def _backoff(attempt: int) -> float:

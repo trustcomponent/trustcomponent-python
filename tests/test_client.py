@@ -1,6 +1,7 @@
 import base64
 import json
 import re
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import UUID
@@ -9,7 +10,7 @@ import pytest
 
 from trustcomponent import TrustComponent
 from trustcomponent._api.models.tax_validation_validation_create_params import TaxValidationValidationCreateParams
-from trustcomponent.errors import ConflictError, LockedError, NotFoundError, OperationRetiredError, RateLimitError, VerificationTokenInvalidError
+from trustcomponent.errors import ConflictError, ConnectionError, LockedError, NotFoundError, OperationRetiredError, RateLimitError, VerificationTokenInvalidError
 
 ID = "cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a"
 T = "2020-01-01T13:30:05.941Z"
@@ -39,7 +40,7 @@ def server():
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             requests.append(self)
             status, headers, body = answers[min(len(requests) - 1, len(answers) - 1)]
-            data = b"" if body is None else json.dumps(body).encode()
+            data = b"" if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(status)
             for k, v in headers.items():
                 self.send_header(k, v)
@@ -53,9 +54,10 @@ def server():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     warnings = []
 
-    def client(*a):
+    def client(*a, scheme="http", max_retries=2):
         answers.extend(a)
-        return TrustComponent("ak_test", host=f"http://127.0.0.1:{httpd.server_address[1]}", integration="test-suite/1.0", logger=warnings.append)
+        return TrustComponent("ak_test", host=f"{scheme}://127.0.0.1:{httpd.server_address[1]}", integration="test-suite/1.0", logger=warnings.append,
+                              max_retries=max_retries)
 
     yield client, requests, warnings
     httpd.shutdown()
@@ -159,3 +161,28 @@ def test_integration_that_is_not_name_slash_version_fails_when_the_client_is_bui
     with pytest.raises(ValueError, match="integration must look like name/version"):
         TrustComponent("ak_test", integration="My Plugin")
     TrustComponent("ak_test", integration="trustcomponent-wordpress-plugin/1.2.3")
+
+
+def test_a_tls_failure_is_retried_and_then_a_connection_error_with_the_original_as_cause(server):
+    client, requests, _ = server
+    with pytest.raises(ConnectionError) as e:
+        client(ok(), scheme="https", max_retries=1).captcha.verifications.get_result(UUID(ID))
+    assert e.value.status == 0 and e.value.__cause__ is not None
+    assert len(requests) == 0
+
+
+def test_an_unreachable_host_is_a_connection_error():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(ConnectionError) as e:
+        TrustComponent("ak_test", host=f"http://127.0.0.1:{port}", max_retries=0).captcha.verifications.get_result(UUID(ID))
+    assert e.value.__cause__ is not None
+
+
+def test_an_answer_that_cannot_be_read_is_a_connection_error_and_not_retried(server):
+    client, requests, _ = server
+    with pytest.raises(ConnectionError) as e:
+        client((200, {"Content-Type": "application/json"}, b"<html>proxy login</html>"), ok()).captcha.verifications.get_result(UUID(ID))
+    assert e.value.status == 0 and e.value.__cause__ is not None
+    assert len(requests) == 1
