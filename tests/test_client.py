@@ -144,7 +144,7 @@ def test_a_deprecated_operation_warns_once_a_retired_one_asks_for_an_update(serv
     tc.captcha.verifications.get_result(UUID(ID))
     assert len(warnings) == 1 and "15 Jul 2027" in warnings[0]
     with pytest.raises(OperationRetiredError):
-        tc.platform.events.get_events()
+        tc.platform.projects.get_projects()
 
 
 def test_proxy_credentials_travel_as_proxy_authorization_header():
