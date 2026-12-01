@@ -39,5 +39,5 @@ class PlatformModule:
         self.events = PlatformEventsApi(api_client)
 
 
-SDK_VERSION = '0.0.1-beta.7'
-API_VERSION = '0.0.1-beta.7'
+SDK_VERSION = '1.0.0-beta.0'
+API_VERSION = '1.0.0-beta.0'

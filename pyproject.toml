@@ -19,6 +19,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://docs.trustcomponent.com"
+Documentation = "https://docs.trustcomponent.com/api/overview/"
+Changelog = "https://docs.trustcomponent.com/api/release-notes/"
 Source = "https://github.com/trustcomponent/trustcomponent-python"
 
 [project.optional-dependencies]
